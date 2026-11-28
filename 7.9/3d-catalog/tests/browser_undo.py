@@ -1,0 +1,75 @@
+# Редактор размеров: «↶ Отменить» (и Ctrl+Z) отменяет любое последнее действие — авторазмеры, габариты, удаление,
+# переименование, перетаскивание подписи, действия ассистента; в Ассистенте на шаге 1 — то же самое
+import pathlib,re,json
+exec(open(pathlib.Path(__file__).with_name('browser.py')).read().split('with sync_playwright() as p:')[0])
+with sync_playwright() as p:
+    b=p.chromium.launch();ctx=b.new_context(accept_downloads=True,viewport={'width':1500,'height':900});ctx.route('**/*',route);ctx.set_default_timeout(8000);errors=[]
+    def page(path):
+        g=ctx.new_page();g.on('pageerror',lambda e:errors.append(f'{path.name}: {e}'));g.on('dialog',lambda d:d.accept())
+        g.goto(path.as_uri());g.wait_for_timeout(1200);return g
+    def drag(g,x,y,dx,dy):
+        g.mouse.move(x,y);g.mouse.down();g.mouse.move(x+dx,y+dy,steps=10);g.mouse.up();g.wait_for_timeout(250)
+
+    print('Отмена в редакторе размеров')
+    e=page(OUT/'mesurments.html');e.set_input_files('#file-input',str(T/'project.html'));e.wait_for_timeout(1500)
+    S=lambda:e.evaluate('()=>ASSIST.status()')
+    btn=e.locator('#btn-undo')
+    def undo():btn.evaluate('b=>b.click()');e.wait_for_timeout(500)
+    def act(js):e.evaluate(js);e.wait_for_timeout(600)
+    s0=S()
+    ok('есть кнопка «↶ Отменить»',btn.count()==1 and 'Отменить' in btn.inner_text())
+    ok('после открытия файла отменять нечего',btn.is_disabled() and not s0['canUndo'],s0.get('canUndo'))
+    act('()=>document.getElementById("btn-auto-dims").click()');s1=S()
+    ok('авторазмеры добавили размеры',s1['dims']>s0['dims'],(s0['dims'],s1['dims']))
+    ok('кнопка стала доступна',not btn.is_disabled())
+    undo();s=S()
+    ok('отмена авторазмеров — размеры как были',s['dims']==s0['dims'] and s['names']==s0['names'],(s['dims'],s['names']))
+    act('()=>document.getElementById("btn-bbox").click()')
+    ok('габариты включены: 3 размера габарита',S()['bbox']==3,S()['bbox'])
+    undo()
+    ok('отмена габаритов — их нет, кнопка габаритов выключена',S()['bbox']==0 and not e.evaluate('()=>document.getElementById("btn-bbox").className.includes("purple")'))
+    act('()=>document.getElementById("btn-bbox").click()');act('()=>document.getElementById("btn-auto-dims").click()');s2=S()
+    undo();s=S()
+    ok('габариты, потом авторазмеры: отмена снимает только авторазмеры',s['bbox']==3 and s['dims']==s0['dims'],(s['bbox'],s['dims']))
+    undo()
+    ok('ещё отмена — снимает габариты',S()['bbox']==0)
+    act('()=>document.querySelector(\'#dimensions-list > [data-card-id] [data-action="delete"]\').click()')
+    ok('удалён размер',S()['dims']==s0['dims']-1)
+    undo()
+    ok('отмена удаления — размер вернулся с названием',S()['names']==s0['names'],S()['names'])
+    act('''()=>{const id=ASSIST.dimsInfo()[1].id,el=document.querySelector(`[data-action="name"][data-id="${id}"]`);el.value="Новое имя";el.dispatchEvent(new Event("input",{bubbles:true}));el.dispatchEvent(new Event("change",{bubbles:true}))}''')
+    ok('переименован',S()['names'][1]=='Новое имя')
+    undo()
+    ok('отмена переименования',S()['names']==s0['names'],S()['names'])
+    e.evaluate('()=>document.querySelectorAll(".dim-badge")[0].scrollIntoView({block:"center",inline:"center"})');e.wait_for_timeout(150)
+    l=e.evaluate('()=>ASSIST.labels()')[0];vx,vy=l['bx']-l['ax'],l['by']-l['ay'];n=(vx*vx+vy*vy)**.5
+    drag(e,l['x'],l['y'],-vy/n*40,vx/n*40);e.wait_for_timeout(500);o1=e.evaluate('()=>ASSIST.labels()')[0]['offset']
+    ok('подпись отодвинута',abs(o1-l['offset'])>.5,(l['offset'],o1))
+    undo();o2=e.evaluate('()=>ASSIST.labels()')[0]['offset']
+    ok('отмена перетаскивания — отступ прежний',abs(o2-l['offset'])<.11,(l['offset'],o2))
+    act('()=>document.getElementById("btn-auto-dims").click()')
+    e.evaluate('()=>document.activeElement&&document.activeElement.blur&&document.activeElement.blur()');e.keyboard.press('Control+z');e.wait_for_timeout(500)
+    ok('Ctrl+Z тоже отменяет',S()['dims']==s0['dims'],S()['dims'])
+    act('()=>ASSIST.automate()');ok('действие ассистента',S()['dims']>s0['dims'])
+    undo();ok('отменяется так же',S()['dims']==s0['dims'])
+    while S()['canUndo']:undo()
+    ok('можно отменить всё до открытого файла',S()['names']==s0['names'] and btn.is_disabled())
+    e.set_input_files('#file-input',str(T/'project.html'));e.wait_for_timeout(1500)
+    ok('новый файл — история начинается заново',not S()['canUndo'])
+
+    print('Ассистент, шаг 1: отмена любого действия')
+    A=page(OUT/'Ассистент.html');A.wait_for_timeout(1500)
+    mes=lambda:A.query_selector('#fMes').content_frame()
+    MS=lambda:mes().evaluate('()=>ASSIST.status()')
+    busy_done=lambda:A.wait_for_function('()=>!document.body.classList.contains("busy")',timeout=60000)
+    A.set_input_files('#aFile',str(T/'box-freecad.html'));busy_done();A.click('#aAuto');busy_done();n0=MS()['dims']
+    mes().locator('#dimensions-list > [data-card-id] [data-action="delete"]').first.evaluate('e=>e.click()');A.wait_for_timeout(900)
+    ok('ручное удаление в редакторе',MS()['dims']==n0-1)
+    ok('«↶ Отменить» ассистента доступна',not A.locator('#aUndo').is_disabled())
+    A.click('#aUndo');busy_done();A.wait_for_timeout(300)
+    ok('отменяет ручное удаление',MS()['dims']==n0,MS()['dims'])
+    A.click('#aUndo');busy_done();A.wait_for_timeout(300)
+    ok('ещё раз — отменяет автоматизацию',MS()['dims']==0,MS()['dims'])
+    ok('ошибок на страницах нет',not errors,errors[:3])
+    b.close()
+print(f'\nИтого: пройдено {ok_n}, ошибок {bad_n}');sys.exit(1 if bad_n else 0)
