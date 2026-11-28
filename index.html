@@ -1661,7 +1661,7 @@ let waJustDragged = false;
 const MODEL_DEFS = [
 ];
 
-/*OBJRT:START v43*/
+/*OBJRT:START v45*/
 const OBJRT = (function () {
 'use strict';
 
@@ -3518,7 +3518,7 @@ function decorateComp(id, S) {
 function decorate(id) {
   const S = ensure(id);
   if (!S) return;
-  precMount();
+  precMount(); panelTidy();
   if (DCARD.card && !S.geo) { DCARD.body.innerHTML = ''; DCARD.card.style.display = 'none'; }
   if (S.geo) { decorateComp(id, S); decorateKeep(id, S); if (dimUi() === 'model') dimsPanel(id, S); return; }
   if (!S.linkShow || !S.walls.length) return;
@@ -3570,7 +3570,7 @@ function dimNear(S, P, ax) {
 }
 function dimsClear() {
   if (DIMS.grp) { while (DIMS.grp.children.length) { const c = DIMS.grp.children.pop(); if (c.geometry) c.geometry.dispose(); } }
-  Object.keys(DIMS.lab).forEach(function (k) { DIMS.lab[k].el.remove(); });
+  Object.keys(DIMS.lab).forEach(function (k) { const L = DIMS.lab[k]; L.el.remove(); if (L.ln) { L.ln.remove(); L.halo.remove(); } });
   DIMS.lab = {}; DIMS.id = null; DIMS.hl = null; DIMS.mesh = {}; popClose();
 }
 function dimsBuild(id, S, p) {
@@ -3581,6 +3581,10 @@ function dimsBuild(id, S, p) {
     DIMS.ov = document.createElement('div'); DIMS.ov.id = 'objrt-dims';
     DIMS.ov.style.cssText = 'position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:5';
     host.appendChild(DIMS.ov);
+    DIMS.svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    DIMS.svg.setAttribute('class', 'objrt-lines');
+    DIMS.svg.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible';
+    DIMS.ov.appendChild(DIMS.svg);
     // телефон: касание модели или пустого места окна 3D закрывает окошко размера. Слушаем на самом верхнем уровне
     // (window, перехват), чтобы управление камерой или другие скрипты сайта не мешали; касание — и pointer, и touch
     let tap = null;
@@ -3602,7 +3606,7 @@ function dimsBuild(id, S, p) {
   if (!S.dnear) S.dnear = {};
   const toD = function (q) { const r = X.zu ? [q[0], q[2], -q[1]] : q; return new THREE.Vector3(r[0] - X.cx, r[1] - X.y0, r[2] - X.cz); };
   const toV = function (q) { const r = X.zu ? [q[0], q[2], -q[1]] : q; return new THREE.Vector3(r[0], r[1], r[2]); };
-  Object.keys(DIMS.lab).forEach(function (k) { if (keys.indexOf(k) < 0) { DIMS.lab[k].el.remove(); delete DIMS.lab[k]; } });
+  Object.keys(DIMS.lab).forEach(function (k) { if (keys.indexOf(k) < 0) { const L = DIMS.lab[k]; L.el.remove(); if (L.ln) { L.ln.remove(); L.halo.remove(); } delete DIMS.lab[k]; } });
   // концы размеров двигаются так же, как модель: каждая точка — по тем же правилам, что и вершины
   const tl = dimSize(S) * 1e-4 + 1e-4, req = [], idx = {};
   // принадлежность точки (карман, цилиндр) — от ближайшей вершины на той же плоскости поперёк размера (у края кармана — от стенки)
@@ -3659,6 +3663,7 @@ function dimsBuild(id, S, p) {
     }
     const col = s.col || '#f59e0b';
     const m = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(seg), new THREE.LineBasicMaterial({ color: col, depthTest: false, transparent: true }));
+    m.visible = false;   // рисуем слоем SVG (толще и ярче); геометрия остаётся для проверок
     m.renderOrder = 999; DIMS.grp.add(m); DIMS.mesh[k] = m;
     let lb = DIMS.lab[k];
     if (!lb) {
@@ -3671,6 +3676,17 @@ function dimsBuild(id, S, p) {
       DIMS.ov.appendChild(e);
       lb = DIMS.lab[k] = { el: e };
     }
+    lb.seg = seg; lb.col = col;
+    if (!lb.ln) {
+      const NS = 'http://www.w3.org/2000/svg';
+      lb.halo = document.createElementNS(NS, 'path'); lb.halo.setAttribute('class', 'objrt-halo');
+      lb.ln = document.createElementNS(NS, 'path'); lb.ln.setAttribute('class', 'objrt-ln');
+      [lb.halo, lb.ln].forEach(function (x) { x.setAttribute('fill', 'none'); x.setAttribute('stroke-linecap', 'round'); DIMS.svg.appendChild(x); });
+      lb.halo.setAttribute('stroke', 'rgba(15,23,42,.35)'); lb.halo.setAttribute('stroke-width', '2.6');
+      lb.ln.setAttribute('stroke-width', '1.5'); lb.ln.setAttribute('data-key', k); lb.halo.setAttribute('data-key', k);
+      lb.ln.style.opacity = lb.halo.style.opacity = '0.45';
+    }
+    lb.ln.setAttribute('stroke', col);
     lb.pos = at(t); lb.lin = lin; lb.of = of; lb.n = n; lb.Ao = Ao; lb.Bo = Bo; lb.A = A; lb.B = B;
     lb.el.style.borderColor = col;
     lb.el.textContent = (lin ? '' : 'Ø') + fmtDim(id, k, v);
@@ -3691,6 +3707,9 @@ function paintHl() {
     e.style.transform = 'translate(-50%,-50%)' + (on ? ' scale(1.12)' : '');
     const m = DIMS.mesh[k];
     if (m && m.material) { m.material.opacity = h && !on ? 0.3 : 1; m.material.needsUpdate = true; }
+    const L = DIMS.lab[k];
+    // линии всегда тусклые; выбранный размер — загорается
+    if (L.ln) { const op = on ? '1' : '0.45'; L.ln.style.opacity = op; L.halo.style.opacity = on ? '0.8' : '0.35'; L.ln.setAttribute('stroke-width', on ? '2.4' : '1.5'); L.halo.setAttribute('stroke-width', on ? '3.6' : '2.6'); }
   });
   document.querySelectorAll('.objrt-dimcard .param-item').forEach(function (it) {
     const r = it.querySelector('input[type="range"][data-key]');
@@ -3762,6 +3781,15 @@ function dimsPlace(cam) {
   const w = DIMS.ov.clientWidth, h = DIMS.ov.clientHeight;
   for (const k in DIMS.lab) {
     const L = DIMS.lab[k];
+    if (L.ln && L.seg) {
+      let d = '';
+      for (let i = 0; i + 1 < L.seg.length; i += 2) {
+        const a = L.seg[i].clone().project(cam), b = L.seg[i + 1].clone().project(cam);
+        if (a.z > 1 || b.z > 1) continue;
+        d += 'M' + ((a.x * 0.5 + 0.5) * w).toFixed(1) + ' ' + ((-a.y * 0.5 + 0.5) * h).toFixed(1) + 'L' + ((b.x * 0.5 + 0.5) * w).toFixed(1) + ' ' + ((-b.y * 0.5 + 0.5) * h).toFixed(1);
+      }
+      L.ln.setAttribute('d', d); L.halo.setAttribute('d', d);
+    }
     if (!L.pos) continue;
     const q = L.pos.clone().project(cam);
     if (q.z > 1) { L.el.style.display = 'none'; continue; }
@@ -3854,15 +3882,16 @@ function popOpen(k) {
   if (!DIMS.pop) {
     const d = document.createElement('div');
     d.className = 'objrt-pop';
-    d.style.cssText = 'position:absolute;pointer-events:auto;z-index:6;width:min(340px,calc(100vw - 24px));background:#fff;color:#0f172a;border:1.5px solid #f59e0b;border-radius:12px;padding:8px 10px;box-shadow:0 10px 26px rgba(15,23,42,.25);font:600 13px system-ui,sans-serif';
-    d.innerHTML = '<div class="objrt-pop-h" style="display:flex;align-items:center;gap:6px;margin-bottom:6px;cursor:move;touch-action:none"><span class="objrt-pop-n" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span><button type="button" class="objrt-pop-x" aria-label="Close" style="border:0;background:none;cursor:pointer;font-size:14px;line-height:1;padding:2px 4px">✕</button></div>' +
-      '<div class="objrt-prec" role="group" style="display:flex;justify-content:flex-end;gap:3px;margin:0 0 4px">' + ['0', '0.0', '0.00'].map(function (t, i) { return '<button type="button" data-prec="' + i + '">' + t + '</button>'; }).join('') + '</div>' +
-      '<div style="display:flex;align-items:center;gap:8px"><input type="range" style="flex:1;min-width:0"><span style="display:inline-flex;align-items:stretch;border:1px solid #cbd5e1;border-radius:6px;overflow:hidden"><input type="number" style="width:64px;padding:3px 5px;border:0;font:inherit;outline:none"><span style="display:flex;flex-direction:column;border-inline-start:1px solid #cbd5e1"><button type="button" class="objrt-pop-up" aria-label="+" style="flex:1;border:0;background:#f1f5f9;cursor:pointer;font-size:12px;line-height:1;padding:2px 10px;min-height:16px">▲</button><button type="button" class="objrt-pop-dn" aria-label="−" style="flex:1;border:0;border-top:1px solid #cbd5e1;background:#f1f5f9;cursor:pointer;font-size:12px;line-height:1;padding:2px 10px;min-height:16px">▼</button></span></span><span class="objrt-pop-u" style="font-size:12px;opacity:.7"></span></div>';
+    d.style.cssText = 'cursor:url(\"data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 width=%2716%27 height=%2716%27 viewBox=%270 0 16 16%27%3E%3Cpath d=%27M8 1l2.2 2.4H8.8v3.8h3.8V5.8L15 8l-2.4 2.2V8.8H8.8v3.8h1.4L8 15l-2.2-2.4h1.4V8.8H3.4v1.4L1 8l2.4-2.2v1.4h3.8V3.4H5.8z%27 fill=%27%230f172a%27 stroke=%27white%27 stroke-width=%27.8%27/%3E%3C/svg%3E\") 8 8, move;touch-action:none;position:absolute;pointer-events:auto;z-index:6;width:min(340px,calc(100vw - 24px));background:#fff;color:#0f172a;border:1.5px solid #f59e0b;border-radius:12px;padding:8px 10px;box-shadow:0 10px 26px rgba(15,23,42,.25);font:600 13px system-ui,sans-serif';
+    d.innerHTML = '<div class="objrt-pop-h" style="display:flex;align-items:center;gap:6px;margin-bottom:6px"><span class="objrt-pop-n" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span><button type="button" class="objrt-pop-x" aria-label="Close" style="border:0;background:none;cursor:pointer;font-size:14px;line-height:1;padding:2px 4px">✕</button></div>' +
+      '<div style="display:grid;grid-template-columns:1fr auto auto;align-items:center;column-gap:8px;row-gap:3px">' +
+      '<span class="objrt-prec-lbl" style="justify-self:end;font:600 11px system-ui,sans-serif;opacity:.65;white-space:nowrap"></span><div class="objrt-prec" role="group" style="justify-self:start;width:75px;display:flex;justify-content:center;gap:3px">' + ['0', '0.0', '0.00'].map(function (t, i) { return '<button type="button" data-prec="' + i + '">' + t + '</button>'; }).join('') + '</div><span></span>' +
+      '<input type="range" style="min-width:0;width:100%;cursor:pointer"><span style="display:inline-flex;align-items:stretch;border:1px solid #cbd5e1;border-radius:6px;overflow:hidden"><input type="number" style="width:64px;padding:3px 5px;border:0;font:inherit;outline:none;cursor:text"><span style="display:flex;flex-direction:column;border-inline-start:1px solid #cbd5e1"><button type="button" class="objrt-pop-up" aria-label="+" style="flex:1;border:0;background:#f1f5f9;cursor:pointer;font-size:12px;line-height:1;padding:2px 10px;min-height:16px">▲</button><button type="button" class="objrt-pop-dn" aria-label="−" style="flex:1;border:0;border-top:1px solid #cbd5e1;background:#f1f5f9;cursor:pointer;font-size:12px;line-height:1;padding:2px 10px;min-height:16px">▼</button></span></span><span class="objrt-pop-u" style="font-size:12px;opacity:.7"></span></div>';
     d.addEventListener('pointerdown', function (e) { e.stopPropagation(); });
-    // окошко можно отодвинуть за заголовок; место запоминается для этого размера (относительно его подписи)
-    const hd = d.querySelector('.objrt-pop-h');
+    // окошко тянется за любое место, кроме полей и кнопок; место запоминается для этого размера (относительно его подписи)
+    const hd = d;
     hd.addEventListener('pointerdown', function (e) {
-      if (e.target.closest('button') || (e.button !== undefined && e.button !== 0)) return;
+      if (e.target.closest('button,input,select,.objrt-prec') || (e.button !== undefined && e.button !== 0)) return;
       e.preventDefault();
       const k = DIMS.popKey, o0 = DIMS.popOff[k] || { x: 0, y: 0 }, sx = e.clientX, sy = e.clientY;
       try { hd.setPointerCapture(e.pointerId); } catch (_) {}
@@ -3987,6 +4016,7 @@ function setPrec(i) {
   popSync();
 }
 const rndP = function (v) { const k = Math.pow(10, PREC); return Math.round(v * k) / k; };
+const PRECLBL = { he: 'ספרות אחרי הנקודה:', en: 'Decimal places:', ru: 'Знаков после запятой:' };
 const PRECTXT = { he: ['מספרים שלמים', 'ספרה אחת אחרי הנקודה', 'שתי ספרות אחרי הנקודה'], en: ['Whole numbers', '1 decimal place', '2 decimal places'], ru: ['Целые', '1 знак после запятой', '2 знака после запятой'] };
 (function precInstall() {
   // функции сайта подменяются, только если они есть; пока посетитель не выбрал точность — работают как раньше
@@ -4016,27 +4046,51 @@ const PRECTXT = { he: ['מספרים שלמים', 'ספרה אחת אחרי הנ
   } catch (e) { console.warn('OBJ precision', e); }
 })();
 const PCSS = '.objrt-prec button{flex:none;border:1px solid #cbd5e1;background:#f8fafc;color:#334155;border-radius:5px;padding:1px 6px;font:700 10px/1.4 system-ui,sans-serif;cursor:pointer}.objrt-prec button.active{background:#0284c7;border-color:#0284c7;color:#fff}' +
-  '.objrt-prec-panel{display:flex;justify-content:flex-end;gap:3px;margin:0 0 6px}';
+  '.objrt-prec-panel{display:flex;justify-content:flex-end;gap:3px;margin:0;padding:5px 0;position:sticky;top:0;z-index:4;background:var(--bg-panel,#fff)}' +
+  '.objrt-nopad .range-safe-pad{display:none!important}';
 function precStyle() { if (!document.getElementById('objrt-pcss')) { const st = document.createElement('style'); st.id = 'objrt-pcss'; st.textContent = PCSS; document.head.appendChild(st); } }
+// у «Масштаба» и других процентов — без значка %; у всех ползунков — без единиц по бокам (единица — у поля числа)
+function panelTidy() {
+  if (typeof paramsContainer === 'undefined' || !paramsContainer) return;
+  [].forEach.call(document.querySelectorAll('#controls-pane .param-item'), function (it) {
+    it.classList.add('objrt-nopad');
+    const u = it.querySelector('.param-unit');
+    if (u && u.textContent.trim() === '%') {
+      u.style.display = 'none';
+      const nm = it.querySelector('.param-name');
+      if (nm) nm.textContent = nm.textContent.replace(/\s*[,(]?\s*%\s*\)?\s*$/, '');
+    }
+  });
+  if (dimUi() === 'model') { const l = document.getElementById('ui-dims-label'); if (l) l.style.display = 'none'; }
+}
 function precMount() {
   precStyle();
   if (typeof paramsContainer === 'undefined' || !paramsContainer || !paramsContainer.parentNode) return precPaint();
-  if (document.querySelector('.objrt-prec-panel')) return precPaint();
+  let g0 = document.querySelector('.objrt-prec-panel');
+  // место: сразу под «Масштабом» (если он есть), иначе — первой строкой списка ползунков
+  const scR = paramsContainer.querySelector('input[type="range"][data-key="sc"]'), scI = scR && scR.closest('.param-item');
+  const place = function (g) { if (scI) scI.after(g); else paramsContainer.insertBefore(g, paramsContainer.firstChild); };
+  if (g0) { if (!paramsContainer.contains(g0) || (scI && g0.previousElementSibling !== scI)) place(g0); return precPaint(); }
   const g = document.createElement('div');
   g.className = 'objrt-prec objrt-prec-panel';
   g.setAttribute('role', 'group');
+  const lb = document.createElement('span');
+  lb.className = 'objrt-prec-lbl';
+  lb.style.cssText = 'font:600 11px system-ui,sans-serif;opacity:.65;margin-inline-end:4px;align-self:center;white-space:nowrap';
+  g.appendChild(lb);
   ['0', '0.0', '0.00'].forEach(function (lab, i) {
     const b = document.createElement('button');
     b.type = 'button'; b.setAttribute('data-prec', String(i)); b.textContent = lab;
     b.addEventListener('click', function () { setPrec(i); });
     g.appendChild(b);
   });
-  paramsContainer.parentNode.insertBefore(g, paramsContainer);
+  place(g);
   precPaint();
 }
 function precPaint() {
   const lang = typeof currentLang !== 'undefined' && PRECTXT[currentLang] ? currentLang : 'en';
   document.querySelectorAll('.objrt-prec [data-prec]').forEach(function (b) { const i = +b.getAttribute('data-prec'); b.classList.toggle('active', i === PREC); b.title = PRECTXT[lang][i]; });
+  document.querySelectorAll('.objrt-prec-lbl').forEach(function (x) { x.textContent = PRECLBL[lang]; });
 }
 try { precMount(); } catch (e) {}
 const API = { ver: 10, has: function (id) { return byId.has(id); }, build: build, clip: clip, decorate: decorate,
